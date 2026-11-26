@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -28,7 +29,12 @@ func NewPostgresStorage(ctx context.Context, connString string) (*PostgresStorag
 		id UUID PRIMARY KEY,
 		board INTEGER[] NOT NULL,
 		status VARCHAR(20) NOT NULL
-	);`
+	);
+	CREATE TABLE IF NOT EXISTS users (
+		id UUID PRIMARY KEY,
+		login VARCHAR(100) UNIQUE NOT NULL,
+		password TEXT NOT NULL
+		);`
 
 	if _, err := pool.Exec(ctx, initQuery); err != nil {
 		return nil, fmt.Errorf("Error init table: %w", err)
@@ -82,4 +88,29 @@ func (p *PostgresStorage) Update(user domain.UserData) error {
 		return domain.ErrNotFound
 	}
 	return nil
+}
+
+func (p *PostgresStorage) CreateUser(u domain.User) error {
+	query := `INSERT INTO users (id, login, password) VALUES ($1, $2, $3)`
+	_, err := p.pool.Exec(context.Background(), query, u.ID, u.Login, u.Password)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return domain.ErrUserAlreadyExists
+		}
+		return err
+	}
+	return nil
+}
+func (p *PostgresStorage) GetUserByLogin(login string) (domain.User, error) {
+	query := `SELECT id::text, login, password FROM users WHERE login = $1`
+	rows, err := p.pool.Query(context.Background(), query, login)
+	if err != nil {
+		return domain.User{}, err
+	}
+	u, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[domain.User])
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.User{}, domain.ErrNotFound
+	}
+	return u, err
 }

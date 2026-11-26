@@ -8,8 +8,6 @@ import (
 	"tictactoe-vs-minimax/internal/domain"
 
 	"github.com/gin-gonic/gin"
-	swaggerfiles "github.com/swaggo/files"
-	ginSwagger "github.com/swaggo/gin-swagger"
 )
 
 type Server struct {
@@ -24,11 +22,15 @@ func NewRouter() *gin.Engine {
 	return gin.Default()
 }
 
-func (s *Server) RegisterRoutes(r *gin.Engine) {
-	r.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerfiles.Handler))
-	r.POST("/game", s.createGameHandler)
-	r.POST("/game/:id", s.nextMoveHandler)
-	r.GET("/game/:id", s.getUserHandler)
+func (s *Server) RegisterRoutes(r *gin.Engine, authMiddleware *UserAuthenticator) {
+	protected := r.Group("/user")
+	protected.Use(authMiddleware.Middleware())
+	{
+		//protected.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerfiles.Handler))
+		protected.POST("", s.createGameHandler)
+		protected.POST("/:id", s.nextMoveHandler)
+		protected.GET("/:id", s.getUserHandler)
+	}
 }
 
 // @Tags Game
