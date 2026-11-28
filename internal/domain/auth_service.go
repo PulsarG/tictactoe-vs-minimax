@@ -75,3 +75,7 @@ func (a *authServiceImpl) SignIn(aHeader string) (string, error) {
 	}
 	return a.userService.ValidateCredentials(parts[0], parts[1])
 }
+
+func (s *userServiceImpl) GetUserByID(id string) (User, error) {
+	return s.repo.GetUserByID(id)
+}

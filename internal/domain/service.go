@@ -1,26 +1,32 @@
 package domain
 
-func GetGameStatus(board []int) string {
-	winner := checkWinner(board)
+func EvaluateGameStatus(g Game) string {
+	winner := checkWinner(g.Board)
 	if winner == 1 {
-		return "win"
+		return "win: " + g.Player1ID
 	}
 	if winner == 2 {
-		return "lose"
+		return "win: " + g.Player2ID
 	}
-	if isBoardFull(board) {
-		return "draw"
+	if isBoardFull(g.Board) {
+		return StatusDraw
 	}
-	return "play"
+	if g.Status == "turn: "+g.Player1ID {
+		return "turn: " + g.Player2ID
+	}
+	return "turn: " + g.Player1ID
 }
 
-func IsValidMove(oldBoard, newBoard []int) bool {
+func IsValidPlayerMove(oldBoard, newBoard []int, playerMark int) bool {
+	if len(oldBoard) != 9 || len(newBoard) != 9 {
+		return false
+	}
 	newMovesCount := 0
-	for i := 0; i < 9; i++ {
+	for i := range 9 {
 		if oldBoard[i] == newBoard[i] {
 			continue
 		}
-		if oldBoard[i] == 0 && newBoard[i] == 1 {
+		if oldBoard[i] == 0 && newBoard[i] == playerMark {
 			newMovesCount++
 		} else {
 			return false
@@ -33,7 +39,7 @@ func MakeServerMove(board []int) {
 	bestScore := -1000
 	bestMove := -1
 
-	for i := 0; i < 9; i++ {
+	for i := range 9 {
 		if board[i] == 0 {
 			board[i] = 2
 			score := minimax(board, 0, false)
@@ -65,7 +71,7 @@ func minimax(board []int, depth int, isMaximizing bool) int {
 
 	if isMaximizing {
 		bestScore := -1000
-		for i := 0; i < 9; i++ {
+		for i := range 9 {
 			if board[i] == 0 {
 				board[i] = 2
 				score := minimax(board, depth+1, false)

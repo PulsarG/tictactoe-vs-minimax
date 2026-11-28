@@ -21,11 +21,13 @@ type SignUpRequest struct {
 type UserRepository interface {
 	CreateUser(user User) error
 	GetUserByLogin(login string) (User, error)
+	GetUserByID(id string) (User, error)
 }
 
 type UserService interface {
 	RegisterUser(req SignUpRequest) error
 	ValidateCredentials(login, password string) (string, error)
+	GetUserByID(id string) (User, error)
 }
 
 type AuthService interface {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"tictactoe-vs-minimax/internal/domain"
 
 	"github.com/google/uuid"
@@ -28,7 +29,11 @@ func NewPostgresStorage(ctx context.Context, connString string) (*PostgresStorag
 	CREATE TABLE IF NOT EXISTS games (
 		id UUID PRIMARY KEY,
 		board INTEGER[] NOT NULL,
-		status VARCHAR(20) NOT NULL
+		status VARCHAR(60) NOT NULL,
+		player1_id VARCHAR(60) NOT NULL,
+		player2_id VARCHAR(60) NOT NULL,
+		vs_computer BOOLEAN NOT NULL,
+		symbols JSONB NOT NULL
 	);
 	CREATE TABLE IF NOT EXISTS users (
 		id UUID PRIMARY KEY,
@@ -46,41 +51,43 @@ func (p *PostgresStorage) Close() {
 	p.pool.Close()
 }
 
-func (p *PostgresStorage) Create(board []int, status string) (domain.UserData, error) {
-	newID := uuid.NewString()
-	query := `INSERT INTO games (id, board, status) VALUES ($1, $2, $3)`
-	_, err := p.pool.Exec(context.Background(), query, newID, board, status)
+func (p *PostgresStorage) Create(g domain.Game) (domain.Game, error) {
+	g.ID = uuid.NewString()
+	query := `INSERT INTO games (id, board, status, player1_id, player2_id, vs_computer, symbols) 
+	VALUES ($1, $2, $3, $4, $5, $6, $7)`
+	_, err := p.pool.Exec(context.Background(), query, g.ID, g.Board, g.Status, g.Player1ID, g.Player2ID, g.VsComputer, g.Symbols)
+	log.Println(err)
 	if err != nil {
-		return domain.UserData{}, err
+		return domain.Game{}, err
 	}
-	return domain.UserData{
-		ID:     newID,
-		Board:  board,
-		Status: status,
-	}, nil
+	return g, nil
 }
 
-func (p *PostgresStorage) Get(id string) (domain.UserData, error) {
-	query := `SELECT id::text, board, status FROM games WHERE id = $1`
+func (p *PostgresStorage) Get(id string) (domain.Game, error) {
+	query := `SELECT id::text, board, status, player1_id, player2_id, vs_computer, symbols FROM games WHERE id = $1`
 	rows, err := p.pool.Query(context.Background(), query, id)
 	if err != nil {
-		return domain.UserData{}, err
+		return domain.Game{}, err
 	}
 
-	user, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[domain.UserData])
+	game, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[domain.Game])
 	if errors.Is(err, pgx.ErrNoRows) {
-		return domain.UserData{}, domain.ErrNotFound
+		return domain.Game{}, domain.ErrNotFound
 	}
-	if err != nil {
-		return domain.UserData{}, err
-	}
-	return user, nil
+	/*
+		if err != nil {
+			return domain.UserData{}, err
+		}
+	*/
+	return game, nil
 }
 
-func (p *PostgresStorage) Update(user domain.UserData) error {
-	query := `UPDATE games SET board = $1, status = $2 WHERE id = $3`
+func (p *PostgresStorage) Update(g domain.Game) error {
+	query := `UPDATE games 
+	SET board = $1, status = $2, player2_id = $3, symbols = $4
+	WHERE id = $5`
 
-	cmdTag, err := p.pool.Exec(context.Background(), query, user.Board, user.Status, user.ID)
+	cmdTag, err := p.pool.Exec(context.Background(), query, g.Board, g.Status, g.Player2ID, g.Symbols, g.ID)
 	if err != nil {
 		return err
 	}
@@ -88,6 +95,22 @@ func (p *PostgresStorage) Update(user domain.UserData) error {
 		return domain.ErrNotFound
 	}
 	return nil
+}
+
+func (p *PostgresStorage) GetAvailableGames() ([]domain.Game, error) {
+	query := `SELECT id::text, board, status, player1_id, player2_id, vs_computer, symbols FROM games WHERE status = $1`
+	rows, err := p.pool.Query(context.Background(), query, domain.StatusWaiting)
+	if err != nil {
+		return nil, err
+	}
+	games, err := pgx.CollectRows(rows, pgx.RowToStructByName[domain.Game])
+	if err != nil {
+		return nil, err
+	}
+	if games == nil {
+		games = []domain.Game{}
+	}
+	return games, nil
 }
 
 func (p *PostgresStorage) CreateUser(u domain.User) error {
@@ -113,4 +136,17 @@ func (p *PostgresStorage) GetUserByLogin(login string) (domain.User, error) {
 		return domain.User{}, domain.ErrNotFound
 	}
 	return u, err
+}
+
+func (p *PostgresStorage) GetUserByID(id string) (domain.User, error) {
+	query := `SELECT id::text, login, password FROM users WHERE id = $1`
+	rows, err := p.pool.Query(context.Background(), query, id)
+	if err != nil {
+		return domain.User{}, err
+	}
+	user, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[domain.User])
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.User{}, domain.ErrNotFound
+	}
+	return user, err
 }

@@ -3,6 +3,7 @@ package web
 import (
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 
 	"tictactoe-vs-minimax/internal/domain"
@@ -11,11 +12,15 @@ import (
 )
 
 type Server struct {
-	storage domain.Storage
+	storage     domain.Storage
+	userService domain.UserService
 }
 
-func NewServer(storage domain.Storage) *Server {
-	return &Server{storage: storage}
+func NewServer(storage domain.Storage, us domain.UserService) *Server {
+	return &Server{
+		storage:     storage,
+		userService: us,
+	}
 }
 
 func NewRouter() *gin.Engine {
@@ -23,13 +28,16 @@ func NewRouter() *gin.Engine {
 }
 
 func (s *Server) RegisterRoutes(r *gin.Engine, authMiddleware *UserAuthenticator) {
-	protected := r.Group("/user")
+	protected := r.Group("")
 	protected.Use(authMiddleware.Middleware())
 	{
-		//protected.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerfiles.Handler))
-		protected.POST("", s.createGameHandler)
-		protected.POST("/:id", s.nextMoveHandler)
-		protected.GET("/:id", s.getUserHandler)
+		protected.POST("/game", s.createGameHandler)
+		protected.GET("/game/available", s.getAvailableGameHandler)
+		protected.POST("/game/:id/join", s.joinGameHandler)
+		protected.POST("/game/:id/move", s.makeMoveHandler)
+		protected.GET("/game/:id", s.getGameHandler)
+
+		protected.GET("/user/:id", s.getUserProfileHandler)
 	}
 }
 
@@ -43,36 +51,68 @@ func (s *Server) RegisterRoutes(r *gin.Engine, authMiddleware *UserAuthenticator
 // @Failure      400 {object} map[string]string
 // @Router       /game [post]
 func (s *Server) createGameHandler(c *gin.Context) {
-	var input InputData
-	if err := c.ShouldBindJSON(&input); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "ncorrect board" + err.Error()})
+	currentUserID := c.GetString("user_id")
+	var req CreateGameRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Incorrect format for vs_computer bool"})
 		return
 	}
 
-	emptyBoard := make([]int, 9)
-	if !domain.IsValidMove(emptyBoard, input.Board) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Incorrect move"})
-		return
+	game := domain.Game{
+		Board:      make([]int, 9),
+		Player1ID:  currentUserID,
+		VsComputer: req.VsComputer,
+		Symbols: map[string]string{
+			currentUserID: "X",
+		},
 	}
 
-	board := make([]int, 9)
-	copy(board, input.Board)
-
-	domain.MakeServerMove(board)
-	status := domain.GetGameStatus(board)
-
-	user, err := s.storage.Create(board, status)
+	if req.VsComputer {
+		game.Player2ID = domain.ComputerID
+		game.Symbols[domain.ComputerID] = "O"
+		game.Status = "turn: " + currentUserID
+	} else {
+		game.Status = domain.StatusWaiting
+	}
+	created, err := s.storage.Create(game)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Error save game"})
+		log.Println(err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Error creae game"})
 		return
 	}
 
-	c.JSON(http.StatusCreated, gin.H{
-		"msg":  "Game start",
-		"game": user,
-	})
-	printBoard(c, user.Board)
+	c.JSON(http.StatusCreated, created)
+}
 
+func (s *Server) getAvailableGameHandler(c *gin.Context) {
+	games, err := s.storage.GetAvailableGames()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Error find open games"})
+		return
+	}
+	c.JSON(http.StatusOK, games)
+}
+
+func (s *Server) joinGameHandler(c *gin.Context) {
+	gameID := c.Param("id")
+	currentUserID := c.GetString("user_id")
+	game, err := s.storage.Get(gameID)
+	if errors.Is(err, domain.ErrNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Game not found"})
+		return
+	}
+	if game.Status != domain.StatusWaiting || game.Player1ID == currentUserID {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Cannot join to this game"})
+		return
+	}
+	game.Player2ID = currentUserID
+	game.Symbols[currentUserID] = "O"
+	game.Status = "turn: " + game.Player1ID
+	if err := s.storage.Update(game); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Error update game"})
+		return
+	}
+	c.JSON(http.StatusOK, game)
 }
 
 // @Tags Game
@@ -85,54 +125,67 @@ func (s *Server) createGameHandler(c *gin.Context) {
 // @Success      201 {string} string "Created"
 // @Failure      400 {object} map[string]string
 // @Router       /game/{id} [post]
-func (s *Server) nextMoveHandler(c *gin.Context) {
-	userID := c.Param("id")
+func (s *Server) makeMoveHandler(c *gin.Context) {
+	gameID := c.Param("id")
+	currentUserID := c.GetString("user_id")
 
-	var input InputData
+	var input InputBoard
 	if err := c.ShouldBindJSON(&input); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Incorrect board"})
 		return
 	}
 
-	user, err := s.storage.Get(userID)
+	game, err := s.storage.Get(gameID)
 	if errors.Is(err, domain.ErrNotFound) {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Game " + userID + " not found"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "Game " + gameID + " not found"})
 		return
 	}
 
-	if user.Status != "play" {
+	if game.Status != "turn: "+currentUserID {
 		c.JSON(http.StatusBadRequest, gin.H{
-			"error": "You: " + user.Status,
-			"game":  user,
+			"error":  "not ur move or game inactive",
+			"status": game.Status,
 		})
 		return
 	}
 
-	if !domain.IsValidMove(user.Board, input.Board) {
+	playerMark := 1
+	if currentUserID == game.Player2ID {
+		playerMark = 2
+	}
+
+	if !domain.IsValidPlayerMove(game.Board, input.Board, playerMark) {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"error":         "Cheat move - error",
-			"current_board": user.Board,
+			"current_board": game.Board,
 		})
 		return
 	}
 
-	copy(user.Board, input.Board)
-	user.Status = domain.GetGameStatus(user.Board)
+	copy(game.Board, input.Board)
+	game.Status = domain.EvaluateGameStatus(game)
 
-	if user.Status == "play" {
-		domain.MakeServerMove(user.Board)
-		user.Status = domain.GetGameStatus(user.Board)
+	if game.VsComputer && game.Status == "turn: "+domain.ComputerID {
+		domain.MakeServerMove(game.Board)
+		game.Status = domain.EvaluateGameStatus(game)
 	}
 
-	if err := s.storage.Update(user); err != nil {
+	if err := s.storage.Update(game); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Error update"})
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{
-		"game": user,
-	})
-	printBoard(c, user.Board)
+	c.JSON(http.StatusOK, game)
+}
+
+func (s *Server) getGameHandler(c *gin.Context) {
+	gameID := c.Param("id")
+	game, err := s.storage.Get(gameID)
+	if errors.Is(err, domain.ErrNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Game not found"})
+		return
+	}
+	c.JSON(http.StatusOK, game)
 }
 
 // @Tags Game
@@ -144,12 +197,16 @@ func (s *Server) nextMoveHandler(c *gin.Context) {
 // @Success      201 {string} string "Created"
 // @Failure      400 {object} map[string]string
 // @Router       /game/{id} [get]
-func (s *Server) getUserHandler(c *gin.Context) {
-	userID := c.Param("id")
+func (s *Server) getUserProfileHandler(c *gin.Context) {
+	targetUserID := c.Param("id")
 
-	user, err := s.storage.Get(userID)
+	user, err := s.userService.GetUserByID(targetUserID)
 	if errors.Is(err, domain.ErrNotFound) {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Game " + userID + " not found"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "User not found"})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Error founr user"})
 		return
 	}
 

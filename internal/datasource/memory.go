@@ -11,16 +11,16 @@ import (
 type ServerStorage struct {
 	mu     sync.RWMutex
 	lastID int
-	users  map[string]domain.UserData
+	users  map[string]domain.Game
 }
 
 func NewServerStorage() *ServerStorage {
 	return &ServerStorage{
-		users: make(map[string]domain.UserData),
+		users: make(map[string]domain.Game),
 	}
 }
 
-func (m *ServerStorage) Create(board []int, status string) (domain.UserData, error) {
+func (m *ServerStorage) Create(board []int, status string) (domain.Game, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -31,7 +31,7 @@ func (m *ServerStorage) Create(board []int, status string) (domain.UserData, err
 	boardCopy := make([]int, len(board))
 	copy(boardCopy, board)
 
-	user := domain.UserData{
+	user := domain.Game{
 		ID:     newID,
 		Board:  boardCopy,
 		Status: status,
@@ -40,13 +40,13 @@ func (m *ServerStorage) Create(board []int, status string) (domain.UserData, err
 	return user, nil
 }
 
-func (m *ServerStorage) Get(id string) (domain.UserData, error) {
+func (m *ServerStorage) Get(id string) (domain.Game, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
 	user, exists := m.users[id]
 	if !exists {
-		return domain.UserData{}, domain.ErrNotFound
+		return domain.Game{}, domain.ErrNotFound
 	}
 
 	boardCopy := make([]int, len(user.Board))
@@ -56,7 +56,7 @@ func (m *ServerStorage) Get(id string) (domain.UserData, error) {
 	return user, nil
 }
 
-func (m *ServerStorage) Update(user domain.UserData) error {
+func (m *ServerStorage) Update(user domain.Game) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
