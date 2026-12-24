@@ -21,6 +21,7 @@ var Module = fx.Options(
 		func(pg *datasource.PostgresStorage) domain.Storage { return pg },
 		func(pg *datasource.PostgresStorage) domain.UserRepository { return pg },
 
+		domain.NewJwtProvider,
 		domain.NewUserService,
 		domain.NewAuthService,
 
@@ -53,7 +54,7 @@ func providePostgresStorage(lc fx.Lifecycle) (*datasource.PostgresStorage, error
 }
 
 func startHTTPServer(lc fx.Lifecycle, r *gin.Engine, srv *web.Server, authHandler *web.AuthHandler, authMiddleware *web.UserAuthenticator) {
-	authHandler.RegisterRoutes(r)
+	authHandler.RegisterRoutes(r, authMiddleware)
 
 	srv.RegisterRoutes(r, authMiddleware)
 

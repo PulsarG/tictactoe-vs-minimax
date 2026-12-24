@@ -26,4 +26,4 @@ curl-X POST localhost:8080/game/айди/join -u log:pas
 
 сделать ход
 curl -X POST localhost:8080/game/айди/move -u log:pas -d '{"board": [0,0,0,0,0,0,0,0,1]}'
-для второго игрока 2 а не 1
+для второго игрока 2 а не 18e2f4428-57d4-4e13-9e20-d70403b9f8db

@@ -17,11 +17,13 @@ func NewAuthHandler(authService domain.AuthService) *AuthHandler {
 	return &AuthHandler{authService: authService}
 }
 
-func (h *AuthHandler) RegisterRoutes(r *gin.Engine) {
+func (h *AuthHandler) RegisterRoutes(r *gin.Engine, authMiddleware *UserAuthenticator) {
 	auth := r.Group("/auth")
 	{
 		auth.POST("/signup", h.signUp)
 		auth.POST("/login", h.signIn)
+		auth.POST("/refresh", h.refreshAccessToken)
+		auth.POST("/refresh-token", authMiddleware.Middleware(), h.refreshRefreshToken)
 	}
 }
 
@@ -45,11 +47,45 @@ func (h *AuthHandler) signUp(c *gin.Context) {
 }
 
 func (h *AuthHandler) signIn(c *gin.Context) {
-	authHeader := c.GetHeader("Authorization")
-	uUUID, err := h.authService.SignIn(authHeader)
+	var req domain.JwtRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Log and pass are reuired"})
+		return
+	}
+	resp, err := h.authService.SignIn(req)
 	if err != nil {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid login or pass"})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"user_id": uUUID})
+	c.JSON(http.StatusOK, resp)
+}
+
+func (h *AuthHandler) refreshAccessToken(c *gin.Context) {
+	var req domain.RefreshJwtRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "refresh token is required"})
+		return
+	}
+	resp, err := h.authService.RefreshAccessToken(req.RefreshToken)
+	if err != nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid refresh token"})
+		return
+	}
+
+	c.JSON(http.StatusOK, resp)
+}
+
+func (h *AuthHandler) refreshRefreshToken(c *gin.Context) {
+	var req domain.RefreshJwtRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "refresh token is required"})
+		return
+	}
+	resp, err := h.authService.RefreshRefreshToken(req.RefreshToken)
+	if err != nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid refresh token"})
+		return
+	}
+
+	c.JSON(http.StatusOK, resp)
 }

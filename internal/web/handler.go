@@ -37,6 +37,7 @@ func (s *Server) RegisterRoutes(r *gin.Engine, authMiddleware *UserAuthenticator
 		protected.POST("/game/:id/move", s.makeMoveHandler)
 		protected.GET("/game/:id", s.getGameHandler)
 
+		protected.GET("/user/me", s.getCurrentUserHandler)
 		protected.GET("/user/:id", s.getUserProfileHandler)
 	}
 }
@@ -210,6 +211,20 @@ func (s *Server) getUserProfileHandler(c *gin.Context) {
 		return
 	}
 
+	c.JSON(http.StatusOK, user)
+}
+
+func (s *Server) getCurrentUserHandler(c *gin.Context) {
+	currentUserID := c.GetString("user_id")
+	user, err := s.userService.GetUserByID(currentUserID)
+	if errors.Is(err, domain.ErrNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "User not found"})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Error found user"})
+		return
+	}
 	c.JSON(http.StatusOK, user)
 }
 

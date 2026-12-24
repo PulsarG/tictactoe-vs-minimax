@@ -1,9 +1,7 @@
 package domain
 
 import (
-	"encoding/base64"
 	"errors"
-	"strings"
 
 	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
@@ -44,12 +42,20 @@ func (s *userServiceImpl) ValidateCredentials(login, password string) (string, e
 	return user.ID, nil
 }
 
-type authServiceImpl struct {
-	userService UserService
+func (s *userServiceImpl) GetUserByID(id string) (User, error) {
+	return s.repo.GetUserByID(id)
 }
 
-func NewAuthService(userService UserService) AuthService {
-	return &authServiceImpl{userService: userService}
+type authServiceImpl struct {
+	userService UserService
+	jwtProvider *JwtProvider
+}
+
+func NewAuthService(userService UserService, jwtProvider *JwtProvider) AuthService {
+	return &authServiceImpl{
+		userService: userService,
+		jwtProvider: jwtProvider,
+	}
 }
 
 func (a *authServiceImpl) SignUp(req SignUpRequest) (bool, error) {
@@ -59,23 +65,85 @@ func (a *authServiceImpl) SignUp(req SignUpRequest) (bool, error) {
 	return true, nil
 }
 
-func (a *authServiceImpl) SignIn(aHeader string) (string, error) {
-	const prefix = "Basic "
-	if !strings.HasPrefix(aHeader, prefix) {
-		return "", ErrInvalidAuth
-	}
-	encoded := strings.TrimPrefix(aHeader, prefix)
-	decodedBytes, err := base64.StdEncoding.DecodeString(encoded)
+func (a *authServiceImpl) SignIn(req JwtRequest) (JwtResponse, error) {
+	userID, err := a.userService.ValidateCredentials(req.Login, req.Password)
 	if err != nil {
-		return "", ErrInvalidAuth
+		return JwtResponse{}, err
 	}
-	parts := strings.SplitN(string(decodedBytes), ":", 2)
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-		return "", ErrInvalidAuth
+	user := User{ID: userID, Login: req.Login}
+
+	accessToken, err := a.jwtProvider.GenerateAccessToken(user)
+	if err != nil {
+		return JwtResponse{}, err
 	}
-	return a.userService.ValidateCredentials(parts[0], parts[1])
+	refreshToken, err := a.jwtProvider.GenerateRefreshToken(user)
+	if err != nil {
+		return JwtResponse{}, err
+	}
+
+	return JwtResponse{
+		Type:         "Bearer",
+		AccessToken:  accessToken,
+		RefreshToken: refreshToken,
+	}, nil
 }
 
-func (s *userServiceImpl) GetUserByID(id string) (User, error) {
-	return s.repo.GetUserByID(id)
+func (a *authServiceImpl) RefreshAccessToken(refreshToken string) (JwtResponse, error) {
+	valid, err := a.jwtProvider.ValidateRefreshToken(refreshToken)
+	if err != nil || !valid {
+		return JwtResponse{}, ErrInvalidToken
+	}
+
+	userID, err := a.jwtProvider.GetUUIDFromToken(refreshToken)
+	if err != nil {
+		return JwtResponse{}, ErrInvalidToken
+	}
+
+	user, err := a.userService.GetUserByID(userID)
+	if err != nil {
+		return JwtResponse{}, ErrInvalidToken
+	}
+
+	newAccessToken, err := a.jwtProvider.GenerateAccessToken(user)
+	if err != nil {
+		return JwtResponse{}, err
+	}
+
+	return JwtResponse{
+		Type:         "Bearer",
+		AccessToken:  newAccessToken,
+		RefreshToken: refreshToken,
+	}, nil
+}
+
+func (a *authServiceImpl) RefreshRefreshToken(refreshToken string) (JwtResponse, error) {
+	valid, err := a.jwtProvider.ValidateRefreshToken(refreshToken)
+	if err != nil || !valid {
+		return JwtResponse{}, ErrInvalidToken
+	}
+
+	userID, err := a.jwtProvider.GetUUIDFromToken(refreshToken)
+	if err != nil {
+		return JwtResponse{}, ErrInvalidToken
+	}
+
+	user, err := a.userService.GetUserByID(userID)
+	if err != nil {
+		return JwtResponse{}, ErrInvalidToken
+	}
+
+	newAccessToken, err := a.jwtProvider.GenerateAccessToken(user)
+	if err != nil {
+		return JwtResponse{}, err
+	}
+	newRefreshToken, err := a.jwtProvider.GenerateRefreshToken(user)
+	if err != nil {
+		return JwtResponse{}, err
+	}
+
+	return JwtResponse{
+		Type:         "Bearer",
+		AccessToken:  newAccessToken,
+		RefreshToken: newRefreshToken,
+	}, nil
 }
